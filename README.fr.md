@@ -16,7 +16,7 @@ Recherchez votre mosquée par nom ou par ville depuis la page de paramètres, ch
 - Horaires de Jumua (prière du vendredi) affichés en pied de page
 - 4 variantes de mise en page TRMNL : plein écran, demi horizontal, demi vertical, quadrant
 - Page de paramètres avec support i18n (anglais et français)
-- Cache intelligent à deux niveaux : horaires de prière en cache jusqu'à Isha, rendu en cache jusqu'à la prochaine prière
+- Cache intelligent à deux niveaux : horaires de prière en cache jusqu'à minuit avec 7 jours de rétention, rendu en cache jusqu'à la prochaine prière
 - Journalisation structurée avec zerolog (sortie JSON ou console)
 
 ## Premiers pas
@@ -116,7 +116,7 @@ Les templates Go dans `templates/` sont la source unique de vérité. La sous-co
 trmnl-mawaqit/
 ├── main.go           # Point d'entrée, routeur, config, middleware de journalisation
 ├── handlers.go       # Handlers HTTP pour tous les endpoints TRMNL
-├── mawaqit.go        # Client API Mawaqit avec cache TTL basé sur Isha
+├── mawaqit.go        # Client API Mawaqit avec cache jusqu'à minuit + 7 jours de secours
 ├── markup.go         # Calcul des horaires, rendu des templates, cache du rendu
 ├── liquidgen.go      # Sous-commande CLI : génère src/*.liquid depuis les templates Go
 ├── i18n.go           # Traductions (EN/FR) et détection de la langue
@@ -169,7 +169,7 @@ L'utilisateur clique sur « Installer » sur TRMNL
 
 **`store.go`** -- Stockage SQLite via `modernc.org/sqlite` (Go pur, sans CGO). Stocke l'UUID, le token d'accès, l'identifiant de la mosquée et le fuseau horaire IANA. Mode WAL activé pour les lectures concurrentes.
 
-**`mawaqit.go`** -- Client HTTP pour l'API Mawaqit. Récupère les données d'une mosquée par identifiant et met en cache les réponses jusqu'à l'heure d'Isha dans le fuseau horaire de la mosquée. Après la dernière prière du jour, le cache expire pour récupérer les données du lendemain.
+**`mawaqit.go`** -- Client HTTP pour l'API Mawaqit. Récupère les données d'une mosquée par identifiant et met en cache les réponses jusqu'à minuit dans le fuseau horaire de la mosquée. Le calendrier annuel est conservé 7 jours de plus comme secours si l'API est indisponible.
 
 **`markup.go`** -- Prend les données de l'API Mawaqit et le fuseau horaire de l'utilisateur, extrait les horaires de prière du jour, détermine la prochaine prière en comparant chaque horaire avec l'heure locale, et produit les 4 variantes de template. Si toutes les prières du jour sont passées, Fajr est marqué comme prochaine. Inclut un cache de rendu par utilisateur qui expire à la prochaine prière.
 

@@ -78,9 +78,14 @@ func (r *MawaqitResponse) GetDayTimes(month, day int) ([]string, error) {
 	return times[:6], nil
 }
 
+// staleCacheRetention is how long an expired calendar entry is kept so prayer
+// times can still be served for the following days if the API is unavailable.
+const staleCacheRetention = 7 * 24 * time.Hour
+
 type cacheEntry struct {
-	data      *MawaqitResponse
-	expiresAt time.Time
+	data       *MawaqitResponse
+	expiresAt  time.Time
+	staleUntil time.Time
 }
 
 type MawaqitClient struct {
@@ -138,13 +143,14 @@ func (c *MawaqitClient) midnightExpiry(timezone string) time.Time {
 func (c *MawaqitClient) GetMosqueData(slug string, timezone string) (*MawaqitResponse, error) {
 	now := c.nowFunc()
 	c.mu.RLock()
-	if entry, ok := c.cache[slug]; ok && now.Before(entry.expiresAt) {
-		c.mu.RUnlock()
+	entry, hasEntry := c.cache[slug]
+	c.mu.RUnlock()
+
+	if hasEntry && now.Before(entry.expiresAt) {
 		mawaqitAPICacheHitsTotal.WithLabelValues(slug).Inc()
 		log.Debug().Str("slug", slug).Msg("mawaqit cache hit")
 		return entry.data, nil
 	}
-	c.mu.RUnlock()
 
 	mawaqitAPICallsTotal.WithLabelValues(slug).Inc()
 	log.Info().Str("slug", slug).Msg("fetching mawaqit data")
@@ -155,6 +161,14 @@ func (c *MawaqitClient) GetMosqueData(slug string, timezone string) (*MawaqitRes
 		data, fallbackErr = c.fetchFromPage(slug)
 		if fallbackErr != nil {
 			mawaqitAPIErrorsTotal.WithLabelValues(slug).Inc()
+			if hasEntry && now.Before(entry.staleUntil) {
+				log.Warn().
+					Err(fallbackErr).
+					Str("slug", slug).
+					Time("stale_until", entry.staleUntil).
+					Msg("mawaqit fetch failed, serving stale cached data")
+				return entry.data, nil
+			}
 			if officialErr != nil {
 				return nil, fmt.Errorf("official mawaqit API: %v; page fallback: %w", officialErr, fallbackErr)
 			}
@@ -168,7 +182,11 @@ func (c *MawaqitClient) GetMosqueData(slug string, timezone string) (*MawaqitRes
 	expiry := c.midnightExpiry(timezone)
 
 	c.mu.Lock()
-	c.cache[slug] = cacheEntry{data: data, expiresAt: expiry}
+	c.cache[slug] = cacheEntry{
+		data:       data,
+		expiresAt:  expiry,
+		staleUntil: expiry.Add(staleCacheRetention),
+	}
 	c.mu.Unlock()
 
 	return data, nil

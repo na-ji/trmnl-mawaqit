@@ -16,7 +16,7 @@ Search for your mosque by name or city from the settings page, pick it from the 
 - Jumua (Friday prayer) times displayed in the footer
 - 4 TRMNL layout variants: full, half horizontal, half vertical, quadrant
 - Settings page with i18n support (English and French)
-- Two-layer smart caching: prayer times cached until Isha, markup cached until next prayer
+- Two-layer smart caching: prayer times cached until midnight with 7 days stale retention, markup cached until next prayer
 - Structured logging with zerolog (JSON or console output)
 
 ## Getting Started
@@ -116,7 +116,7 @@ Go templates in `templates/` are the single source of truth. The `liquidgen` sub
 trmnl-mawaqit/
 ├── main.go           # Entry point, router, config, logging middleware
 ├── handlers.go       # HTTP handlers for all TRMNL endpoints
-├── mawaqit.go        # Mawaqit API client with Isha-based TTL caching
+├── mawaqit.go        # Mawaqit API client with midnight TTL + 7-day stale retention
 ├── markup.go         # Prayer time computation, template rendering, markup cache
 ├── liquidgen.go      # CLI subcommand: generates src/*.liquid from Go templates
 ├── i18n.go           # Translations (EN/FR) and language detection
@@ -169,7 +169,7 @@ User clicks "Install" on TRMNL
 
 **`store.go`** -- SQLite storage using `modernc.org/sqlite` (pure Go, no CGO). Stores user UUID, access token, mosque slug, and IANA timezone. WAL mode enabled for concurrent reads.
 
-**`mawaqit.go`** -- HTTP client for the Mawaqit API. Fetches mosque data by slug and caches responses until Isha time in the mosque's timezone. After the last prayer of the day, the cache expires so the next fetch retrieves tomorrow's data.
+**`mawaqit.go`** -- HTTP client for the Mawaqit API. Fetches mosque data by slug and caches responses until midnight in the mosque's timezone. The full-year calendar is kept for 7 more days as stale fallback so prayer times keep working if the API is unavailable.
 
 **`markup.go`** -- Takes Mawaqit API data and the user's timezone, extracts today's prayer times from the calendar, determines which prayer is next by comparing each time against the current local time, and renders all 4 template variants. If all prayers have passed for the day, Fajr is marked as next. Includes a per-user markup cache that expires at the next prayer time.
 

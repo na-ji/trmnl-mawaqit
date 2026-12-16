@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testCalendar(yearTimes []string) []map[string][]string {
@@ -166,5 +167,72 @@ func TestPageFallbackDecode(t *testing.T) {
 	}
 	if strings.TrimSpace(data.RawData.Jumua) == "" {
 		t.Error("empty Jumua")
+	}
+}
+
+func TestStaleCacheServedWhenAPIUnavailable(t *testing.T) {
+	const uuid = "05b4d393-fb76-4d9b-b2a4-f98ab4c4b64f"
+	var fail bool
+	cal := testCalendar([]string{"06:00", "07:30", "12:30", "15:45", "18:00", "19:30"})
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /fr/test-mosque", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `<html><head><meta property="og:title" content="Test Mosque"></head><body><div data-remote="/api/2.0/mosque/%s/weather"></div></body></html>`, uuid)
+	})
+	mux.HandleFunc("GET /2.0/mosque/"+uuid+"/prayer-times", func(w http.ResponseWriter, r *http.Request) {
+		if fail {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"uuid":     uuid,
+			"name":     "Test Mosque API",
+			"timezone": "UTC",
+			"calendar": cal,
+			"jumua":    "12:45",
+		})
+	})
+	mux.HandleFunc("GET /fr/test-mosque-fallback", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	now := time.Date(2025, 1, 1, 10, 0, 0, 0, time.UTC)
+	c := NewMawaqitClient(srv.URL, "secret-token", "", "")
+	c.siteURL = srv.URL
+	c.nowFunc = func() time.Time { return now }
+
+	data, err := c.GetMosqueData("test-mosque", "UTC")
+	if err != nil {
+		t.Fatalf("initial GetMosqueData: %v", err)
+	}
+	if data.RawData.Name != "Test Mosque API" {
+		t.Fatalf("Name = %q", data.RawData.Name)
+	}
+
+	// Expired the next day, but within the 7 following days, and the API is down:
+	// stale data must be served.
+	fail = true
+	now = time.Date(2025, 1, 3, 12, 0, 0, 0, time.UTC)
+	data, err = c.GetMosqueData("test-mosque", "UTC")
+	if err != nil {
+		t.Fatalf("GetMosqueData with API down within retention: %v", err)
+	}
+	if data.RawData.Name != "Test Mosque API" {
+		t.Fatalf("stale data Name = %q", data.RawData.Name)
+	}
+
+	// Last second before stale retention ends (Jan 2 00:00 + 7 days = Jan 9 00:00).
+	now = time.Date(2025, 1, 8, 23, 59, 59, 0, time.UTC)
+	if _, err = c.GetMosqueData("test-mosque", "UTC"); err != nil {
+		t.Fatalf("GetMosqueData at end of retention: %v", err)
+	}
+
+	// Beyond retention: the failure must be returned.
+	now = time.Date(2025, 1, 9, 0, 0, 1, 0, time.UTC)
+	if _, err = c.GetMosqueData("test-mosque", "UTC"); err == nil {
+		t.Fatal("expected error once stale retention has passed")
 	}
 }
