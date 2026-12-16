@@ -10,16 +10,11 @@ services:
       - PORT=8080
       - DB_PATH=/data/mawaqit.db
       - LOG_FORMAT=json
-      - MAWAQIT_API_BASE=http://mawaqit-api/api/v1
+      - MAWAQIT_API_TOKEN=${MAWAQIT_API_TOKEN:-}
+      - MAWAQIT_EMAIL=${MAWAQIT_EMAIL:-}
+      - MAWAQIT_PASSWORD=${MAWAQIT_PASSWORD:-}
       - TRMNL_CLIENT_ID=${TRMNL_CLIENT_ID:?err}
       - TRMNL_CLIENT_SECRET=${TRMNL_CLIENT_SECRET:?err}
       - TZ=${TIMEZONE}
     volumes:
       - ./data:/data
-  mawaqit-api:
-    image: "mrsofiane/mawaqit-api:latest"
-    hostname: "mawaqit-api"
-    container_name: "mawaqit-api"
-    restart: "unless-stopped"
-    environment:
-      - TZ=${TIMEZONE}

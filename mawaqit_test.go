@@ -1,0 +1,170 @@
+package main
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func testCalendar(yearTimes []string) []map[string][]string {
+	month := make(map[string][]string, 31)
+	for d := 1; d <= 31; d++ {
+		month[fmt.Sprintf("%d", d)] = yearTimes
+	}
+	cal := make([]map[string][]string, 12)
+	for i := range cal {
+		cal[i] = month
+	}
+	return cal
+}
+
+func TestGetDayTimesImsak(t *testing.T) {
+	data := &MawaqitResponse{}
+	data.RawData.Calendar = make([]map[string]json.RawMessage, 12)
+	times := []string{"05:00", "05:20", "06:40", "12:30", "15:45", "18:00", "19:30"}
+	b, _ := json.Marshal(times)
+	month := map[string]json.RawMessage{"1": json.RawMessage(b)}
+	data.RawData.Calendar[0] = month
+
+	got, err := data.GetDayTimes(0, 1)
+	if err != nil {
+		t.Fatalf("GetDayTimes: %v", err)
+	}
+	if len(got) != 6 {
+		t.Fatalf("len = %d, want 6", len(got))
+	}
+	if got[0] != "05:20" || got[5] != "19:30" {
+		t.Errorf("unexpected times after dropping Imsak: %v", got)
+	}
+}
+
+func TestOfficialAPIGetMosqueData(t *testing.T) {
+	const uuid = "05b4d393-fb76-4d9b-b2a4-f98ab4c4b64f"
+	cal := testCalendar([]string{"06:00", "07:30", "12:30", "15:45", "18:00", "19:30"})
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /fr/test-mosque", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `<html><head><meta property="og:title" content="Test Mosque"></head><body><div data-remote="/api/2.0/mosque/%s/weather"></div></body></html>`, uuid)
+	})
+	mux.HandleFunc("GET /2.0/mosque/"+uuid+"/prayer-times", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Api-Access-Token"); got != "secret-token" {
+			t.Errorf("Api-Access-Token = %q", got)
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"uuid":     uuid,
+			"name":     "Test Mosque API",
+			"timezone": "Europe/Paris",
+			"calendar": cal,
+			"jumua":    "12:45",
+			"jumua2":   "13:30",
+		})
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	c := NewMawaqitClient(srv.URL, "secret-token", "", "")
+	c.siteURL = srv.URL
+
+	data, err := c.GetMosqueData("test-mosque", "UTC")
+	if err != nil {
+		t.Fatalf("GetMosqueData: %v", err)
+	}
+	if data.RawData.Name != "Test Mosque API" {
+		t.Errorf("Name = %q", data.RawData.Name)
+	}
+	if data.RawData.Jumua != "12:45" {
+		t.Errorf("Jumua = %q", data.RawData.Jumua)
+	}
+	if data.RawData.Jumua2 == nil || *data.RawData.Jumua2 != "13:30" {
+		t.Errorf("Jumua2 = %v", data.RawData.Jumua2)
+	}
+	got, err := data.GetDayTimes(0, 1)
+	if err != nil {
+		t.Fatalf("GetDayTimes: %v", err)
+	}
+	if got[0] != "06:00" || got[5] != "19:30" {
+		t.Errorf("times = %v", got)
+	}
+}
+
+func TestOfficialAPILogin(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /2.0/me", func(w http.ResponseWriter, r *http.Request) {
+		u, p, ok := r.BasicAuth()
+		if !ok || u != "user@example.com" || p != "pass" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"id": 1, "apiAccessToken": "login-token"})
+	})
+	mux.HandleFunc("GET /2.0/mosque/search", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Api-Access-Token") != "login-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		json.NewEncoder(w).Encode([]map[string]any{
+			{"slug": "mosque-1", "label": "Mosque 1", "localisation": "Paris"},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	c := NewMawaqitClient(srv.URL, "", "user@example.com", "pass")
+	results, err := c.SearchMosques("mosque")
+	if err != nil {
+		t.Fatalf("SearchMosques: %v", err)
+	}
+	if len(results) != 1 || results[0].Slug != "mosque-1" || results[0].Label != "Mosque 1" {
+		t.Errorf("results = %+v", results)
+	}
+}
+
+func TestPageFallbackDecode(t *testing.T) {
+	cal := testCalendar([]string{"06:00", "07:30", "12:30", "15:45", "18:00", "19:30"})
+	payload := map[string]any{
+		"calendar": cal,
+		"jumua":    "12:45",
+		"jumua2":   "13:30",
+		"jumua3":   nil,
+	}
+	plain, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	iv := []byte("0123456789abcdef")
+	key := []byte(defaultPayloadKey)
+	body := make([]byte, len(plain))
+	for i := range plain {
+		body[i] = plain[i] ^ iv[i%16] ^ key[i%32]
+	}
+	encoded := base64.StdEncoding.EncodeToString(append(iv, body...))
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /fr/test-mosque", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `<html><head><meta property="og:title" content="Page Mosque"></head><body><script type="application/octet-stream" id="screen-payload">%s</script></body></html>`, encoded)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	c := NewMawaqitClient(srv.URL, "", "", "")
+	c.siteURL = srv.URL
+
+	data, err := c.GetMosqueData("test-mosque", "UTC")
+	if err != nil {
+		t.Fatalf("GetMosqueData fallback: %v", err)
+	}
+	if data.RawData.Name != "Page Mosque" {
+		t.Errorf("Name = %q", data.RawData.Name)
+	}
+	if data.RawData.Jumua != "12:45" {
+		t.Errorf("Jumua = %q", data.RawData.Jumua)
+	}
+	if strings.TrimSpace(data.RawData.Jumua) == "" {
+		t.Error("empty Jumua")
+	}
+}

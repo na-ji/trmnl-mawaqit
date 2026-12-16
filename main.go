@@ -65,10 +65,17 @@ func main() {
 	port := envOr("PORT", "8080")
 	dbPath := envOr("DB_PATH", "./data/mawaqit.db")
 	mawaqitBase := os.Getenv("MAWAQIT_API_BASE")
+	mawaqitToken := os.Getenv("MAWAQIT_API_TOKEN")
+	mawaqitEmail := os.Getenv("MAWAQIT_EMAIL")
+	mawaqitPassword := os.Getenv("MAWAQIT_PASSWORD")
 	clientID := os.Getenv("TRMNL_CLIENT_ID")
 	clientSecret := os.Getenv("TRMNL_CLIENT_SECRET")
 
-	log.Debug().Str("mawaqit_base", mawaqitBase).Msg("config loaded")
+	log.Debug().
+		Str("mawaqit_base", mawaqitBase).
+		Bool("mawaqit_token", mawaqitToken != "").
+		Bool("mawaqit_credentials", mawaqitEmail != "" && mawaqitPassword != "").
+		Msg("config loaded")
 
 	store, err := NewStore(dbPath)
 	if err != nil {
@@ -85,7 +92,7 @@ func main() {
 
 	h := &Handlers{
 		store:        store,
-		mawaqit:      NewMawaqitClient(mawaqitBase),
+		mawaqit:      NewMawaqitClient(mawaqitBase, mawaqitToken, mawaqitEmail, mawaqitPassword),
 		tmpl:         tmpl,
 		markupCache:  NewMarkupCache(),
 		clientID:     clientID,

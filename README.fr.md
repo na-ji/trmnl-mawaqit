@@ -38,7 +38,7 @@ cp .env.example .env
 docker compose up -d
 ```
 
-Cela télécharge l'image pré-construite depuis `ghcr.io/na-ji/trmnl-mawaqit:main` et démarre le serveur avec l'API Mawaqit.
+Cela télécharge l'image pré-construite depuis `ghcr.io/na-ji/trmnl-mawaqit:main` et démarre le serveur.
 
 ### Variables d'environnement
 
@@ -46,7 +46,10 @@ Cela télécharge l'image pré-construite depuis `ghcr.io/na-ji/trmnl-mawaqit:ma
 |-----------------------|--------|---------------------|------------------------------------------------------------------------------------|
 | `TRMNL_CLIENT_ID`     | Oui    | -                   | Client ID OAuth de l'enregistrement du plugin TRMNL                                |
 | `TRMNL_CLIENT_SECRET` | Oui    | -                   | Secret client OAuth                                                                |
-| `MAWAQIT_API_BASE`    | Oui    | -                   | URL de base de l'API Mawaqit non-officielle (cf https://github.com/mrsofiane/mawaqit-api) |
+| `MAWAQIT_API_TOKEN`   | Non*   | -                   | Token officiel de l'API Mawaqit (`Api-Access-Token`, depuis un compte Mawaqit)    |
+| `MAWAQIT_EMAIL`       | Non*   | -                   | Email du compte Mawaqit ; connexion pour obtenir le token si absent                |
+| `MAWAQIT_PASSWORD`    | Non*   | -                   | Mot de passe du compte Mawaqit                                                     |
+| `MAWAQIT_API_BASE`    | Non    | `https://mawaqit.net/api` | URL de base de l'API officielle Mawaqit                                    |
 | `PORT`                | Non    | `8080`              | Port d'écoute HTTP                                                                 |
 | `DB_PATH`             | Non    | `./data/mawaqit.db` | Chemin du fichier de base de données SQLite                                        |
 | `LOG_FORMAT`          | Non    | `console`           | Format de sortie des logs : `console` pour le dev, `json` pour la production       |
@@ -79,8 +82,8 @@ cp .env.example .env
 # Définir les variables d'environnement
 export TRMNL_CLIENT_ID=votre_client_id
 export TRMNL_CLIENT_SECRET=votre_client_secret
-# Lien vers l'API Mawaqit non-officielle https://github.com/mrsofiane/mawaqit-api
-export MAWAQIT_API_BASE=https://mawaqit.naj.ovh/api/v1
+# Identifiants officiels de l'API Mawaqit (token, ou email + mot de passe)
+export MAWAQIT_API_TOKEN=votre_token_api_mawaqit
 
 go run .
 ```
@@ -177,4 +180,4 @@ L'utilisateur clique sur « Installer » sur TRMNL
 ## Remerciements
 
 - [I-vortex94](https://github.com/I-vortex94) et l'équipe [TRMNL](https://usetrmnl.com) pour la création des templates du plugin
-- [mrsofiane](https://github.com/mrsofiane) pour l'API [Mawaqit](https://github.com/mrsofiane/mawaqit-api) non-officielle
+- [MAWAQIT](https://github.com/mawaqit) pour les SDK officiels [Python](https://github.com/mawaqit/mawaqit-py) et [TypeScript](https://github.com/mawaqit/mawaqit-js)
