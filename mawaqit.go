@@ -156,6 +156,14 @@ func (c *MawaqitClient) GetMosqueData(slug string, timezone string) (*MawaqitRes
 	log.Info().Str("slug", slug).Msg("fetching mawaqit data")
 
 	data, officialErr := c.fetchOfficial(slug)
+	if officialErr != nil || data == nil {
+		mawaqitAPIUp.Set(0)
+		if officialErr == nil {
+			officialErr = fmt.Errorf("official mawaqit API returned no data")
+		}
+	} else {
+		mawaqitAPIUp.Set(1)
+	}
 	if data == nil {
 		var fallbackErr error
 		data, fallbackErr = c.fetchFromPage(slug)

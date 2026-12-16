@@ -11,6 +11,11 @@ var (
 		Help: "Current number of registered users.",
 	})
 
+	mawaqitAPIUp = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "trmnl_mawaqit_api_up",
+		Help: "Whether the last official Mawaqit API fetch succeeded (1) or failed (0).",
+	})
+
 	httpRequestsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "trmnl_http_requests_total",
 		Help: "Total number of HTTP requests by method, path, and status.",
@@ -47,3 +52,8 @@ var (
 		Help: "Total number of failed Mawaqit API calls.",
 	}, []string{"mosque_slug"})
 )
+
+func init() {
+	// Avoid a false alert on startup before the first fetch.
+	mawaqitAPIUp.Set(1)
+}

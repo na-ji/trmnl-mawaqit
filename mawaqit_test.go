@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 func testCalendar(yearTimes []string) []map[string][]string {
@@ -234,5 +236,62 @@ func TestStaleCacheServedWhenAPIUnavailable(t *testing.T) {
 	now = time.Date(2025, 1, 9, 0, 0, 1, 0, time.UTC)
 	if _, err = c.GetMosqueData("test-mosque", "UTC"); err == nil {
 		t.Fatal("expected error once stale retention has passed")
+	}
+}
+
+func gaugeValue(t *testing.T, name string) float64 {
+	t.Helper()
+	mfs, err := prometheus.DefaultGatherer.Gather()
+	if err != nil {
+		t.Fatalf("Gather: %v", err)
+	}
+	for _, mf := range mfs {
+		if mf.GetName() == name && len(mf.GetMetric()) > 0 {
+			return mf.GetMetric()[0].GetGauge().GetValue()
+		}
+	}
+	t.Fatalf("gauge %q not found", name)
+	return 0
+}
+
+func TestMawaqitAPIUpGauge(t *testing.T) {
+	const uuid = "05b4d393-fb76-4d9b-b2a4-f98ab4c4b64f"
+	fail := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /fr/test-mosque", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `<html><body><div data-remote="/api/2.0/mosque/%s/weather"></div></body></html>`, uuid)
+	})
+	mux.HandleFunc("GET /2.0/mosque/"+uuid+"/prayer-times", func(w http.ResponseWriter, r *http.Request) {
+		if fail {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"uuid": uuid, "name": "Test Mosque", "timezone": "UTC",
+			"calendar": testCalendar([]string{"06:00", "07:30", "12:30", "15:45", "18:00", "19:30"}),
+		})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	c := NewMawaqitClient(srv.URL, "secret-token", "", "")
+	c.siteURL = srv.URL
+	if _, err := c.GetMosqueData("test-mosque", "UTC"); err != nil {
+		t.Fatalf("GetMosqueData: %v", err)
+	}
+	if got := gaugeValue(t, "trmnl_mawaqit_api_up"); got != 1 {
+		t.Fatalf("mawaqit_api_up = %v, want 1", got)
+	}
+
+	// Force a fresh fetch against a failing official API.
+	fail = true
+	c.mu.Lock()
+	delete(c.cache, "test-mosque")
+	c.mu.Unlock()
+	if _, err := c.GetMosqueData("test-mosque", "UTC"); err == nil {
+		t.Fatal("expected error when official API and page fallback fail")
+	}
+	if got := gaugeValue(t, "trmnl_mawaqit_api_up"); got != 0 {
+		t.Fatalf("mawaqit_api_up = %v, want 0", got)
 	}
 }

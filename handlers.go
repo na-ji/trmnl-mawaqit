@@ -101,7 +101,11 @@ func (h *Handlers) InstallCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	registeredUsers.Inc()
+	if count, err := h.store.CountUsers(); err == nil {
+		registeredUsers.Set(float64(count))
+	} else {
+		log.Warn().Err(err).Msg("count users failed")
+	}
 	log.Info().Str("uuid", user.UUID).Str("timezone", user.Timezone).Msg("user installed")
 	w.WriteHeader(http.StatusOK)
 }
@@ -341,7 +345,11 @@ func (h *Handlers) Uninstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	registeredUsers.Dec()
+	if count, err := h.store.CountUsers(); err == nil {
+		registeredUsers.Set(float64(count))
+	} else {
+		log.Warn().Err(err).Msg("count users failed")
+	}
 	log.Info().Str("uuid", payload.UserUUID).Msg("user uninstalled")
 	w.WriteHeader(http.StatusOK)
 }
